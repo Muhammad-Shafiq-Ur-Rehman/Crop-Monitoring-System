@@ -85,6 +85,21 @@ def send_telegram(text: str, image_path: str | None = None,
 
 
 # ------------------------------------------------------------------ 2. ntfy.sh
+def _ntfy_request_with_retry(method: str, url: str, data: bytes, headers: dict, timeout: int, retries: int = 3):
+    last_err = None
+    req_headers = {**headers, "Connection": "close"}
+    for attempt in range(retries):
+        try:
+            r = requests.request(method, url, data=data, headers=req_headers, timeout=timeout)
+            r.raise_for_status()
+            return r
+        except requests.exceptions.RequestException as e:
+            last_err = e
+            if attempt < retries - 1:
+                time.sleep(0.5 * (attempt + 1))
+    raise last_err
+
+
 def send_ntfy(title: str, text: str, image_path: str | None = None,
               topic: str | None = None, server: str | None = None,
               priority: str = "default") -> dict:
@@ -99,20 +114,25 @@ def send_ntfy(title: str, text: str, image_path: str | None = None,
         "Priority": priority,
         "Tags": tags,
     }
-    r = requests.post(url, data=text.encode("utf-8"), headers=headers, timeout=15)
-    r.raise_for_status()
+    _ntfy_request_with_retry("POST", url, text.encode("utf-8"), headers, timeout=15)
 
+    image_warning = None
     if image_path and Path(image_path).exists():
+        time.sleep(0.3)
         img_headers = {
             "Title": f"{headers['Title']} (Heatmap)",
             "Filename": "agroscout_heatmap.jpg",
             "Priority": "default",
             "Tags": "camera",
         }
-        with open(image_path, "rb") as fh:
-            r2 = requests.put(url, data=fh.read(), headers=img_headers, timeout=20)
-            r2.raise_for_status()
-    return {"topic": top, "server": srv}
+        try:
+            _ntfy_request_with_retry("PUT", url, Path(image_path).read_bytes(), img_headers, timeout=25)
+        except Exception as e:
+            image_warning = f"Text sent, but heatmap attachment failed: {e}"
+    out = {"topic": top, "server": srv}
+    if image_warning:
+        out["image_warning"] = image_warning
+    return out
 
 
 # ------------------------------------------------------------------ 3. Email (SMTP)
