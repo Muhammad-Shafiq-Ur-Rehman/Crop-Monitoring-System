@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgroScout — Crop Health &amp; Soil Moisture Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <!-- ======================== TOP BAR ======================== -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon">🌱</span>
+      <div>
+        <h1>AgroScout</h1>
+        <span class="brand-sub" id="sessionLabel">Session: loading…</span>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <span class="status-pill" id="liveStatusPill">
+        <span class="dot"></span>
+        <span id="liveStatusText">Idle</span>
+      </span>
+      <button class="btn btn-ghost" id="btnBrowserAlerts" title="Enable instant desktop/mobile browser notifications">
+        🔔 Browser Alerts
+      </button>
+      <button class="btn btn-ghost" id="btnTheme" title="Toggle Light / Dark theme">🌙</button>
+      <a class="btn btn-outline" href="/api/export/csv" download>⬇ CSV</a>
+      <button class="btn btn-outline" id="btnNewScan">＋ New Scan</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ======================== KPI STRIP ======================== -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">Scanned Photos</span>
+        <strong class="kpi-value" id="kpiPoints">0</strong>
+        <span class="kpi-meta" id="kpiSourceMeta">Each photo analysed independently</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Avg Crop Health</span>
+        <strong class="kpi-value" id="kpiHealth">—</strong>
+        <div class="mini-bar"><div class="mini-bar-fill" id="kpiHealthBar"></div></div>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Dry Spots</span>
+        <strong class="kpi-value" id="kpiDry">—</strong>
+        <span class="kpi-meta" id="kpiDryMeta">Optical soil index</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Selected Soil Status</span>
+        <strong class="kpi-value kpi-value-sm" id="kpiLatestSoil">—</strong>
+        <span class="kpi-meta" id="kpiLatestMs">Analysis: —</span>
+      </div>
+    </section>
+
+    <!-- ======================== INPUT & INSTANT ALERTS ROW ======================== -->
+    <section class="grid-2">
+      <!-- INPUT HUB -->
+      <div class="card">
+        <div class="card-head">
+          <h2>📷 Image &amp; Camera Input</h2>
+          <div class="tabs" role="tablist">
+            <button class="tab active" data-tab="tabUpload">Upload Photos</button>
+            <button class="tab" data-tab="tabBrowserCam">Phone / Web Cam</button>
+            <button class="tab" data-tab="tabLocalCam">Local Stream</button>
+            <button class="tab" data-tab="tabEsp32">ESP32-CAM</button>
+          </div>
+        </div>
+
+        <!-- TAB 1: UPLOAD PHOTOS -->
+        <div class="tab-panel active" id="tabUpload">
+          <div class="dropzone" id="dropzone">
+            <input type="file" id="fileInput" accept="image/*" multiple hidden />
+            <div class="dropzone-icon">📤</div>
+            <p class="dropzone-title">Drag &amp; drop crop/soil photos here, or <button type="button" class="link-btn" id="btnBrowse">browse files</button></p>
+            <p class="dropzone-hint">Each uploaded photo gets its own separate heatmap &amp; AI report (never mixed with older plants).</p>
+          </div>
+          <div class="inline-controls">
+            <label class="checkbox-label">
+              <input type="checkbox" id="chkBypassBlur" checked />
+              Bypass blur filter
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="chkAutoAIUpload" />
+              Auto-run AI report on upload
+            </label>
+            <span class="upload-status" id="uploadStatus"></span>
+          </div>
+        </div>
+
+        <!-- TAB 2: BROWSER / PHONE CAMERA -->
+        <div class="tab-panel" id="tabBrowserCam">
+          <div class="cam-stage">
+            <video id="browserVideo" autoplay playsinline muted></video>
+            <canvas id="browserCanvas" hidden></canvas>
+            <div class="cam-overlay" id="browserCamPlaceholder">
+              Click <strong>Start Camera</strong> to use your phone's rear camera or laptop webcam directly in the browser (works on cloud HTTPS).
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btnStartBrowserCam">▶ Start Camera</button>
+            <button class="btn btn-outline" id="btnFlipCam" disabled>🔄 Flip</button>
+            <button class="btn btn-emerald" id="btnSnapCam" disabled>📸 Capture &amp; Scan</button>
+            <button class="btn btn-outline" id="btnAutoCam" disabled>⏱ Auto-Scan (3s)</button>
+            <button class="btn btn-danger" id="btnStopBrowserCam" disabled>■ Stop</button>
+          </div>
+        </div>
+
+        <!-- TAB 3: LOCAL CAPTURE.PY -->
+        <div class="tab-panel" id="tabLocalCam">
+          <p class="muted" id="cloudCamNote" hidden>
+            Running in cloud mode — server-side local webcam is unavailable. Use <strong>Upload Photos</strong> or <strong>Phone / Web Cam</strong> instead.
+          </p>
+          <div class="form-grid" id="localCamControls">
+            <label>
+              <span>Camera index or URL</span>
+              <input type="text" id="localCamSrc" value="0" placeholder="0, http://IP/capture, clip.mp4" />
+            </label>
+            <label>
+              <span>Interval (sec)</span>
+              <input type="number" id="localCamInterval" value="1.5" min="0.5" max="10" step="0.5" />
+            </label>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btnLocalStart">▶ Start Local Capture</button>
+            <button class="btn btn-danger" id="btnLocalStop" disabled>■ Stop</button>
+          </div>
+          <pre class="log-box" id="localCamLog">No local capture log yet.</pre>
+        </div>
+
+        <!-- TAB 4: ESP32-CAM -->
+        <div class="tab-panel" id="tabEsp32">
+          <p class="muted">Point your <code>farm_cam.ino</code> firmware's <code>SERVER_URL</code> to:</p>
+          <div class="code-copy">
+            <code id="esp32Url">http://&lt;host&gt;/upload</code>
+            <button class="btn btn-outline btn-sm" id="btnCopyEspUrl">Copy</button>
+          </div>
+          <p class="muted">Health check URL: <code id="esp32PingUrl">http://&lt;host&gt;/ping</code> — responds with <code>pong</code>.</p>
+        </div>
+      </div>
+
+      <!-- INSTANT NOTIFICATIONS HUB -->
+      <div class="card">
+        <div class="card-head">
+          <h2>⚡ Instant Notifications</h2>
+          <select id="autoNotifyMode" class="select-sm" title="Automatic notification trigger on every new scan">
+            <option value="off">Auto-Notify: Off</option>
+            <option value="alert">Auto-Notify: On DRY / POOR Alert</option>
+            <option value="every">Auto-Notify: Every Scan</option>
+          </select>
+        </div>
+        <p class="muted">
+          Enable one or more free channels below to receive instant scan alerts &amp; AI reports (with heatmap photo). Settings are stored only in your browser.
+        </p>
+
+        <div class="accordion">
+          <!-- ntfy.sh -->
+          <details class="channel-item" open>
+            <summary>
+              <span class="ch-left">
+                <input type="checkbox" id="chNtfyEnabled" class="ch-check" />
+                <strong>ntfy.sh Push</strong>
+                <span class="badge badge-green">Zero-Account · Easiest</span>
+              </span>
+              <span class="ch-chevron">Configure ▾</span>
+            </summary>
+            <div class="channel-body">
+              <p class="hint">Install the free <strong>ntfy</strong> app on Android/iOS (or open ntfy.sh in browser), subscribe to a unique topic name below, and get instant push alerts with heatmaps.</p>
+              <div class="form-grid">
+                <label><span>Topic Name</span><input type="text" id="ntfyTopic" placeholder="e.g. agroscout-karachi-99" /></label>
+                <label><span>Server (optional)</span><input type="text" id="ntfyServer" value="https://ntfy.sh" /></label>
+              </div>
+            </div>
+          </details>
+
+          <!-- Telegram -->
+          <details class="channel-item">
+            <summary>
+              <span class="ch-left">
+                <input type="checkbox" id="chTelegramEnabled" class="ch-check" />
+                <strong>Telegram Bot</strong>
+                <span class="badge badge-green">Free Forever</span>
+              </span>
+              <span class="ch-chevron">Configure ▾</span>
+            </summary>
+            <div class="channel-body">
+              <p class="hint">Create a bot via <code>@BotFather</code> for a token, tap Start in your bot, then get your Chat ID from <code>@userinfobot</code>.</p>
+              <div class="form-grid">
+                <label><span>Bot Token</span><input type="password" id="tgToken" placeholder="123456:ABC-DEF..." /></label>
+                <label><span>Chat ID</span><input type="text" id="tgChatId" placeholder="e.g. 987654321" /></label>
+              </div>
+            </div>
+          </details>
+
+          <!-- Email SMTP -->
+          <details class="channel-item">
+            <summary>
+              <span class="ch-left">
+                <input type="checkbox" id="chEmailEnabled" class="ch-check" />
+                <strong>Email (SMTP)</strong>
+                <span class="badge">Gmail / Outlook</span>
+              </span>
+              <span class="ch-chevron">Configure ▾</span>
+            </summary>
+            <div class="channel-body">
+              <p class="hint">For Gmail, enable 2-Step Verification, create a 16-character Google App Password, and use <code>smtp.gmail.com</code> port <code>587</code>.</p>
+              <div class="form-grid">
+                <label><span>SMTP Host</span><input type="text" id="smtpHost" value="smtp.gmail.com" /></label>
+                <label><span>Port</span><input type="number" id="smtpPort" value="587" /></label>
+                <label><span>Sender Email</span><input type="email" id="smtpUser" placeholder="you@gmail.com" /></label>
+                <label><span>App Password</span><input type="password" id="smtpPass" placeholder="xxxx xxxx xxxx xxxx" /></label>
+                <label class="span-2"><span>Recipient Email</span><input type="email" id="smtpTo" placeholder="farmer@example.com" /></label>
+              </div>
+            </div>
+          </details>
+
+          <!-- Discord / Webhook -->
+          <details class="channel-item">
+            <summary>
+              <span class="ch-left">
+                <input type="checkbox" id="chWebhookEnabled" class="ch-check" />
+                <strong>Discord / Custom Webhook</strong>
+                <span class="badge">Slack / Zapier / Make</span>
+              </span>
+              <span class="ch-chevron">Configure ▾</span>
+            </summary>
+            <div class="channel-body">
+              <p class="hint">In Discord: Channel Settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.</p>
+              <label><span>Webhook URL</span><input type="url" id="webhookUrl" placeholder="https://discord.com/api/webhooks/..." /></label>
+            </div>
+          </details>
+
+          <!-- WhatsApp Cloud API -->
+          <details class="channel-item">
+            <summary>
+              <span class="ch-left">
+                <input type="checkbox" id="chWhatsappEnabled" class="ch-check" />
+                <strong>WhatsApp Cloud API</strong>
+                <span class="badge">Meta</span>
+              </span>
+              <span class="ch-chevron">Configure ▾</span>
+            </summary>
+            <div class="channel-body">
+              <p class="hint">From Meta Developer Portal → WhatsApp → API Setup. Recipient must be digits only with country code (e.g. 923001234567).</p>
+              <div class="form-grid">
+                <label class="span-2"><span>Access Token</span><input type="password" id="waToken" placeholder="EAAG..." /></label>
+                <label><span>Phone Number ID</span><input type="text" id="waPhoneId" placeholder="1234567890" /></label>
+                <label><span>Recipient (digits)</span><input type="text" id="waTo" placeholder="923001234567" /></label>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="btn-row mt-sm">
+          <button class="btn btn-outline" id="btnTestNotify">🧪 Send Test Alert</button>
+          <button class="btn btn-emerald" id="btnSendLatestNotify">📲 Send Selected Report / Scan</button>
+        </div>
+        <div class="notify-feedback" id="notifyFeedback"></div>
+      </div>
+    </section>
+
+    <!-- ======================== VISUAL INSPECTOR ======================== -->
+    <section class="card" id="inspectorSection">
+      <div class="card-head">
+        <h2>🗺️ Visual Analysis Inspector</h2>
+        <div class="inspector-meta">
+          <span id="selectedPointLabel" class="badge">No frame selected</span>
+          <button class="btn btn-outline btn-sm" id="btnCalDry" disabled>🏜 Set DRY</button>
+          <button class="btn btn-outline btn-sm" id="btnCalWet" disabled>💧 Set WET</button>
+        </div>
+      </div>
+
+      <div class="inspector-grid">
+        <div class="image-box">
+          <div class="image-box-head">
+            <span>Analysis Heatmap (Original · Plant Health · Soil Moisture)</span>
+            <span class="hint">Click image to zoom</span>
+          </div>
+          <div class="img-frame" id="mapFrame">
+            <div class="empty-state">Upload a photo or capture from your camera to see the crop &amp; soil heatmap.</div>
+            <img id="imgHeatmap" alt="AgroScout Heatmap" hidden />
+          </div>
+        </div>
+
+        <div class="image-box image-box-sm">
+          <div class="image-box-head">
+            <span>Raw Frame</span>
+            <span id="rawPointMetrics" class="hint">—</span>
+          </div>
+          <div class="img-frame" id="rawFrame">
+            <div class="empty-state">No raw frame yet.</div>
+            <img id="imgRaw" alt="Raw Camera Frame" hidden />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================== AI AGRONOMIST REPORT ======================== -->
+    <section class="card" id="reportSection">
+      <div class="card-head">
+        <div>
+          <h2>🤖 AI Agronomist Report (English + اردو)</h2>
+          <span class="hint" id="reportTargetHint">Select any photo in Scan History below to view or run its isolated AI analysis.</span>
+        </div>
+        <div class="btn-row">
+          <select id="reportScope" class="select-sm" title="Analyze only the selected photo or combine the whole session">
+            <option value="point" selected>Selected Photo Only (Isolated)</option>
+            <option value="session">Whole Scan Session (Combined)</option>
+          </select>
+          <label class="checkbox-label">
+            <input type="checkbox" id="chkUseGemini" checked />
+            Use Gemini Vision
+          </label>
+        </div>
+      </div>
+
+      <div class="ai-controls">
+        <label>
+          <span>Gemini API Key</span>
+          <input type="password" id="geminiKey" placeholder="AIza... (optional; uses server env var if set)" />
+        </label>
+        <label>
+          <span>Model</span>
+          <div class="model-row">
+            <select id="geminiModel">
+              <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+              <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+            </select>
+            <button class="btn btn-outline btn-sm" id="btnLoadModels" title="Load models available for your key">↻</button>
+          </div>
+        </label>
+        <div class="ai-actions">
+          <label class="checkbox-label">
+            <input type="checkbox" id="chkAutoNotifyReport" />
+            Auto-send to enabled channels
+          </label>
+          <button class="btn btn-primary" id="btnRunAI">✨ Run AI Analysis</button>
+        </div>
+      </div>
+
+      <div id="reportEmptyState" class="empty-state" style="margin-top: 12px; border: 1px dashed var(--border); border-radius: var(--radius-sm);">
+        No AI report saved for this photo yet. Click <strong>✨ Run AI Analysis</strong> to analyze only the selected photo without mixing older plants.
+      </div>
+
+      <div id="reportContainer" class="report-box" hidden>
+        <div class="report-header">
+          <div>
+            <span class="status-badge" id="repStatusBadge">HEALTHY</span>
+            <strong id="repCropGuess">Crop: unknown</strong>
+            <span class="badge" id="repScopeTag" style="margin-left: 6px;">Point #1</span>
+          </div>
+          <span class="hint" id="repSourceMeta"></span>
+        </div>
+
+        <div class="report-messages">
+          <div class="msg-card">
+            <span class="msg-lang">English Summary</span>
+            <p id="repMsgEn"></p>
+          </div>
+          <div class="msg-card msg-ur" dir="rtl">
+            <span class="msg-lang">اردو خلاصہ</span>
+            <p id="repMsgUr"></p>
+          </div>
+        </div>
+
+        <div class="advice-grid">
+          <div class="advice-card">
+            <span class="advice-label">💧 Irrigation Advice</span>
+            <p id="repIrrigation">—</p>
+          </div>
+          <div class="advice-card">
+            <span class="advice-label">🧪 Fertilizer Note</span>
+            <p id="repFertilizer">—</p>
+          </div>
+        </div>
+
+        <div id="repIssuesWrap" hidden>
+          <h3>Detected Issues <span class="hint" style="font-weight:400;">(click any row to inspect that photo)</span></h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Point</th><th>Problem</th><th>Confidence</th><th>Likely Cause</th><th>Recommended Action</th></tr>
+              </thead>
+              <tbody id="repIssuesTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================== SCAN HISTORY + CHART & TUNING ======================== -->
+    <section class="grid-2-uneven">
+      <div class="card">
+        <div class="card-head">
+          <h2>📋 Scan History</h2>
+          <span class="hint">Click any photo to view its heatmap &amp; AI report</span>
+        </div>
+        <div class="table-wrap">
+          <table id="pointsTable">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Time</th>
+                <th>Photo / Source</th>
+                <th>Health</th>
+                <th>Moisture</th>
+                <th>Soil Status</th>
+                <th>AI</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="pointsTbody">
+              <tr><td colspan="8" class="empty-td">No scanned photos yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>📈 Health &amp; Moisture Trend</h2>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="trendChart"></canvas>
+        </div>
+
+        <div class="tuning-bar">
+          <div class="tuning-head">
+            <h3>🎛 Detection &amp; Calibration Tuning</h3>
+            <span class="hint" id="calReadout">Dry L = 170 · Wet L = 100</span>
+          </div>
+          <div class="slider-grid">
+            <label>
+              <span>Plant threshold (<strong id="valExg">0.08</strong>)</span>
+              <input type="range" id="rngExg" min="0.02" max="0.30" step="0.01" value="0.08" />
+            </label>
+            <label>
+              <span>Dry below (<strong id="valDry">35%</strong>)</span>
+              <input type="range" id="rngDry" min="0.10" max="0.60" step="0.05" value="0.35" />
+            </label>
+            <label>
+              <span>Blur filter (<strong id="valBlur">40</strong>)</span>
+              <input type="range" id="rngBlur" min="5" max="150" step="5" value="40" />
+            </label>
+          </div>
+          <div class="btn-row mt-sm">
+            <button class="btn btn-outline btn-sm" id="btnReanalyze">↻ Re-analyze All Frames with New Settings</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ======================== LIGHTBOX MODAL ======================== -->
+  <div class="lightbox" id="lightbox" hidden>
+    <button class="lightbox-close" id="lightboxClose">✕</button>
+    <img id="lightboxImg" alt="Zoomed view" />
+  </div>
+
+  <!-- ======================== TOAST CONTAINER ======================== -->
+  <div class="toast-stack" id="toastStack"></div>
+</body>
+</html>
