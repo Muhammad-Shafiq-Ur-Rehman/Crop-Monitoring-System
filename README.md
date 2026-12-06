@@ -4,6 +4,11 @@ https://crop-monitoring-system-blond.vercel.app/
 
 https://crop-monitoring-system-4w09.onrender.com/
 
+
+
+https://github.com/user-attachments/assets/4b927589-7831-441e-b391-d79b09e712a9
+
+
 # AgroScout v2 — Crop Health & Soil Moisture Studio
 
 AgroScout v2 replaces the old Streamlit dashboard + separate `server.py` with a **single unified Flask + HTML/CSS/JS web studio** that is easy to customize visually, supports **photo uploads**, **phone/browser live camera**, **instant multi-channel notifications**, and **free cloud deployment**.
